@@ -35,7 +35,7 @@ Under `protocol='python+verbatim'`, the object keeps Python syntax, but every
     <<<LF:END BASH_CODE 7f3a>>>
 
 A block name is just a Python identifier bound in the globals of the existing
-`structure_from_python()` exec, so nothing downstream needs to change. A schema
+`structure_from_python()` call, so nothing downstream needs to change. A schema
 that marks no field gets the plain `python` prompt.
 
 `select:1.0`, a separate feature, parses the fence that builds the output

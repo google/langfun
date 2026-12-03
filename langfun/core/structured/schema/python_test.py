@@ -18,6 +18,7 @@ import unittest
 
 import langfun.core as lf
 from langfun.core.llms import fake
+from langfun.core.structured import mapping
 from langfun.core.structured import querying
 from langfun.core.structured.schema import base
 from langfun.core.structured.schema import python
@@ -752,6 +753,61 @@ class StructureFromPythonTest(unittest.TestCase):
     for name, value in python.STRUCTURE_GLOBALS.items():
       with self.subTest(name=name):
         self.assertIs(python.structure_from_python(name), value)
+
+  def test_pg_is_not_bound(self):
+    for permission in (
+        pg.coding.CodePermission.BASIC,
+        pg.coding.CodePermission.ALL,
+    ):
+      with self.subTest(permission=permission):
+        with self.assertRaisesRegex(
+            pg.coding.CodeError, "name 'pg' is not defined"
+        ):
+          python.structure_from_python('pg', permission=permission)
+
+  def test_permission_must_be_a_code_permission(self):
+    with self.assertRaisesRegex(TypeError, '`permission` must be a'):
+      python.structure_from_python('1', permission=None)
+
+  def test_code_may_only_build_a_value(self):
+    for code in [
+        "pg.coding.run('1', permission=pg.coding.CodePermission.ALL)",
+        "pg.io.readfile('/etc/passwd')",
+        "__import__('os').system('true')",
+        "open('/etc/passwd').read()",
+        "Activity.load('/etc/passwd', file_format='txt')",
+        "Activity({'_type': 'type', 'name': 'builtins.print'})",
+    ]:
+      with self.subTest(code=code):
+        with self.assertRaisesRegex(
+            pg.coding.CodeError, 'is not (allowed|defined)'
+        ):
+          python.structure_from_python(
+              code, global_vars=dict(Activity=Activity)
+          )
+
+  def test_corrections_may_only_build_a_value(self):
+    with self.assertRaisesRegex(
+        pg.coding.CodeError, "name 'open' is not defined"
+    ):
+      python.structure_from_python(
+          "Activity(description='a'",
+          global_vars=dict(Activity=Activity),
+          autofix=1,
+          autofix_lm=fake.StaticResponse(
+              "CorrectedCode(corrected_code='open(\"/etc/passwd\")')"
+          ),
+      )
+
+  def test_query_does_not_run_lm_code(self):
+    with self.assertRaisesRegex(
+        mapping.MappingError, 'Accessing attributes is not allowed'
+    ):
+      querying.query(
+          'Read /etc/passwd.',
+          Activity,
+          lm=fake.StaticResponse("pg.io.readfile('/etc/passwd')"),
+      )
 
 
 if __name__ == '__main__':

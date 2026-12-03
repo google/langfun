@@ -122,6 +122,29 @@ class RunWithCorrectionTest(unittest.TestCase):
           max_attempts=2,
       )
 
+  def test_run_with_correction_with_runner(self):
+    codes = []
+
+    def runner(code):
+      codes.append(code)
+      if code.endswith('+'):
+        raise ValueError('Incomplete code.')
+      return code
+
+    self.assertEqual(
+        correction.run_with_correction(
+            'x = 1 +',
+            lm=fake.StaticResponse("CorrectedCode(corrected_code='x = 2')"),
+            max_attempts=1,
+            runner=runner,
+        ),
+        'x = 2',
+    )
+    self.assertEqual(codes, ['x = 1 +', 'x = 2'])
+    self.assertEqual(
+        correction.run_with_correction('y', max_attempts=0, runner=runner), 'y'
+    )
+
   def test_run_without_correction(self):
     result = correction.run_with_correction(
         inspect.cleandoc("""

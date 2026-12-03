@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Python code error correction."""
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 import langfun.core as lf
 from langfun.core.coding.python import execution
 import pyglove as pg
@@ -55,6 +55,7 @@ def run_with_correction(
     returns_stdout: bool = False,
     outputs_intermediate: bool = False,
     protocol: str | None = None,
+    runner: Callable[[str], Any] | None = None,
 ) -> Any | tuple[Any, str]:
   """Correct code with a language model via self-play.
 
@@ -84,6 +85,10 @@ def run_with_correction(
     protocol: The prompting protocol of the correction query, e.g. the one of
       the query whose output `code` builds. If None, the protocol from
       `lf.query_protocol` is used.
+    runner: If not None, runs `code` and each correction, and returns its
+      result, instead of `lf.coding.run` with `global_vars`, `sandbox`,
+      `permission`, `timeout`, `returns_stdout` and `outputs_intermediate`.
+      E.g. `lf.structured` evaluates LM-generated code without running it.
 
   Returns:
     Run result if `returns_code` is set to False (default), otherwise a tuple
@@ -99,32 +104,28 @@ def run_with_correction(
   from langfun.core.structured.schema import python_verbatim  # pyrefly: ignore[missing-import]
   # pylint: enable=g-import-not-at-top
 
+  def run_code(code: str, returns_stdout: bool = False) -> Any:
+    if runner is not None:
+      return runner(code)
+    return execution.run(
+        code,
+        global_vars=global_vars,
+        sandbox=sandbox,
+        timeout=timeout,
+        permission=permission,
+        returns_stdout=returns_stdout,
+        outputs_intermediate=outputs_intermediate,
+    )
+
   if max_attempts == 0:
     result = _maybe_custom_validate(
-        execution.run(
-            code,
-            global_vars=global_vars,
-            sandbox=sandbox,
-            timeout=timeout,
-            permission=permission,
-            returns_stdout=returns_stdout,
-            outputs_intermediate=outputs_intermediate,
-        )
+        run_code(code, returns_stdout=returns_stdout)
     )
     return (result, code) if returns_code else result
 
   def result_and_error(code: str) -> tuple[Any, str | None]:
     try:
-      result = _maybe_custom_validate(
-          execution.run(
-              code,
-              global_vars=global_vars,
-              sandbox=sandbox,
-              timeout=timeout,
-              permission=permission,
-              outputs_intermediate=outputs_intermediate,
-          )
-      )
+      result = _maybe_custom_validate(run_code(code))
       return (result, None)
     except Exception as e:  # pylint: disable=broad-exception-caught
       return (None, _error_feedback_str(e))

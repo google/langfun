@@ -26,6 +26,7 @@ from typing import Any, Callable, Iterator, Sequence, Type
 import langfun.core as lf
 from langfun.core.coding.python import correction
 from langfun.core.structured.schema import base
+from langfun.core.structured.schema import python_eval
 import pyglove as pg
 
 
@@ -161,7 +162,9 @@ class PythonPromptingProtocol(base.PromptingProtocol):
       schema: The schema of the value.
       additional_context: Names the code may reference, besides the schema
         classes and `STRUCTURE_GLOBALS`.
-      permission: What the code is allowed to do.
+      permission: What the code is allowed to do. The code only builds a value
+        unless this goes beyond `pg.coding.CodePermission.BASIC` (see
+        `structure_from_python`).
       autofix: Max number of attempts to repair failing code with an LM.
       autofix_lm: The LM that repairs failing code. Its query uses this
         protocol if the protocol has features.
@@ -204,7 +207,6 @@ class PythonPromptingProtocol(base.PromptingProtocol):
 
 # Names that every `structure_from_python()` call binds, besides `global_vars`.
 STRUCTURE_GLOBALS: dict[str, Any] = {
-    'pg': pg,
     'Object': pg.Object,
     'Any': typing.Any,
     'List': typing.List,
@@ -232,6 +234,15 @@ def structure_from_python(
 ) -> Any:
   """Evaluates structure from Python code with access to symbols.
 
+  The code usually comes from an LM, which is not trusted: it may follow
+  instructions injected into its input. So unless `permission` goes beyond
+  `pg.coding.CodePermission.BASIC` (assignments and calls), the code is not run
+  as Python but evaluated by `python_eval.evaluate`, which only lets it build a
+  value from literals, the names it is given (e.g. the schema classes) and
+  builtins that build data. A broader permission, e.g. to define classes, runs
+  the code as Python in the current process, which is only safe for trusted
+  code.
+
   Args:
     code: The Python code to evaluate.
     global_vars: Names the code may reference, besides `STRUCTURE_GLOBALS`.
@@ -245,9 +256,24 @@ def structure_from_python(
 
   Returns:
     The value of the code, or a tuple of (value, code) if `returns_code`.
+
+  Raises:
+    TypeError: If `permission` is not a `pg.coding.CodePermission`.
   """
+  if not isinstance(permission, pg.coding.CodePermission):
+    # `pg.coding` treats a None permission as no restriction, so fail closed.
+    raise TypeError(
+        '`permission` must be a `pg.coding.CodePermission`, got '
+        f'{permission!r}.'
+    )
   global_vars = global_vars or {}
   global_vars.update(STRUCTURE_GLOBALS)
+  runner = None
+  if permission in pg.coding.CodePermission.BASIC:
+    # The code, and the corrections of autofix, may only build a value.
+    runner = functools.partial(
+        python_eval.evaluate, global_vars=global_vars, permission=permission
+    )
   # We are creating objects here, so we execute the code without a sandbox.
   return correction.run_with_correction(
       code,
@@ -258,6 +284,7 @@ def structure_from_python(
       permission=permission,
       returns_code=returns_code,
       protocol=protocol,
+      runner=runner,
   )
 
 
