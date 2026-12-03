@@ -105,13 +105,31 @@ class JsonPromptingProtocol(base.PromptingProtocol):
       self,
       text: str,
       schema: base.Schema | None = None,
+      *,
+      trusted: bool = False,
       **kwargs
   ) -> Any:
-    """Parses a JSON string into a structured object."""
+    """Parses a JSON string into a structured object.
+
+    Args:
+      text: The JSON string to parse.
+      schema: Unused. Present for interface compatibility.
+      trusted: If False (default), deserialization is restricted to registered
+        `pg.JSONConvertible` types and disables arbitrary symbol resolution,
+        `auto_import`, and opaque-object pickle. Pass True only for trusted
+        input.
+      **kwargs: Additional keyword arguments passed to `pg.from_json_str`.
+
+    Returns:
+      The parsed structured value under the root `result` key.
+
+    Raises:
+      JsonError: If the text cannot be parsed or lacks a root `result` key.
+    """
     del schema
     try:
       text = cleanup_json(text)
-      v = pg.from_json_str(text, **kwargs)
+      v = pg.from_json_str(text, trusted=trusted, **kwargs)
     except Exception as e:
       raise JsonError(text, e)  # pylint: disable=raise-missing-from
 

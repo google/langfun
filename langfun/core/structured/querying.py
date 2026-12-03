@@ -925,6 +925,8 @@ def query_reward(
     mapping_example: Union[str, mapping.MappingExample],
     response: Union[str, lf.Message],
     protocol: str | None = None,
+    *,
+    trusted: bool = False,
 ) -> float | None:
   """Returns the reward of an LLM response based on a mapping example.
 
@@ -933,12 +935,16 @@ def query_reward(
     response: The LLM response to the example's input.
     protocol: The protocol the response was written in. If None, the protocol
       from `lf.query_protocol` is used, or 'python' if not specified.
+    trusted: If False (default), a serialized `mapping_example` string is
+      deserialized safely without arbitrary symbol resolution, `auto_import`,
+      or opaque-object pickle; callers with trusted serialized schemas can
+      pass `trusted=True`.
 
   Returns:
     The reward, or None if the output class defines no `__reward__`.
   """
   if isinstance(mapping_example, str):
-    mapping_example = pg.from_json_str(mapping_example)
+    mapping_example = pg.from_json_str(mapping_example, trusted=trusted)
     assert isinstance(mapping_example, mapping.MappingExample), mapping_example
   schema = mapping_example.schema
 

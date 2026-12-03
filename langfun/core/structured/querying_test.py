@@ -14,8 +14,12 @@
 """Tests for structured query."""
 
 import asyncio
+import base64
 import inspect
+import json
+import marshal
 import math
+import pickle
 import time
 from typing import Any
 import unittest
@@ -63,6 +67,63 @@ class Itinerary(pg.Object):
   type: pg.typing.Enum['daytime', 'nighttime']
   activities: list[Activity]
   hotel: pg.typing.Str['.*Hotel'] | None
+
+
+_REWARD_SENTINEL_CALLS: list[Any] = []
+
+
+def _record_reward_sentinel(value: Any) -> Any:
+  _REWARD_SENTINEL_CALLS.append(value)
+  return value
+
+
+def _reward_bytecode_sentinel(value: Any) -> Any:
+  del value
+  raise AssertionError('Marshalled bytecode should not execute.')
+
+
+class RewardSentinelCallable:
+  """Sentinel class for testing type and classmethod deserialization."""
+
+  def __init__(self, value: Any):
+    _REWARD_SENTINEL_CALLS.append(('type', value))
+    self.value = value
+
+  @classmethod
+  def trigger(cls, value: Any) -> Any:
+    _REWARD_SENTINEL_CALLS.append(('method', value))
+    return value
+
+
+class UnregisteredRewardConvertible(pg.JSONConvertible):
+  """Unregistered JSONConvertible for testing auto_import blocking."""
+
+  auto_register = False
+
+  def to_json(self, **kwargs):
+    return self.to_json_dict({}, **kwargs)
+
+  @classmethod
+  def from_json(cls, json_value, *args, **kwargs):
+    del json_value, args, kwargs
+    _REWARD_SENTINEL_CALLS.append('unregistered')
+    return cls()
+
+
+class _RewardPickleCanary:
+  """Pickle payload helper that invokes _record_reward_sentinel on unpickle."""
+
+  def __reduce__(self):
+    return (_record_reward_sentinel, ('opaque_pickle',))
+
+
+class RewardAnswer(pg.Object):
+  """Module-level answer type for testing serialized MappingExample schemas."""
+
+  final_answer: int
+
+  def __reward__(self, inputs: lf.Template) -> float:
+    return 1.0 if self.final_answer == inputs.x + inputs.y else -1.0
 
 
 class QueryTest(unittest.TestCase):
@@ -838,6 +899,141 @@ class QueryTest(unittest.TestCase):
           ),
           'Answer5(2)'
       )
+
+  def test_query_reward_untrusted_deserialization(self):
+    def _any_transform(default_value: str, transform: dict[str, Any]):
+      return {
+          '_type': 'pyglove.typing.Any',
+          'default': default_value,
+          'transform': transform,
+      }
+
+    fn_name = (
+        f'{_record_reward_sentinel.__module__}.'
+        f'{_record_reward_sentinel.__name__}'
+    )
+    method_name = (
+        f'{RewardSentinelCallable.__module__}.'
+        f'{RewardSentinelCallable.__qualname__}.trigger'
+    )
+    type_name = (
+        f'{RewardSentinelCallable.__module__}.'
+        f'{RewardSentinelCallable.__qualname__}'
+    )
+    unregistered_name = (
+        f'{UnregisteredRewardConvertible.__module__}.'
+        f'{UnregisteredRewardConvertible.__qualname__}'
+    )
+    encoded_code = base64.b64encode(
+        marshal.dumps(_reward_bytecode_sentinel.__code__)
+    ).decode('ascii')
+    encoded_pickle = base64.b64encode(
+        pickle.dumps(_RewardPickleCanary())
+    ).decode('ascii')
+
+    payloads = [
+        json.dumps(
+            _any_transform('fn', {'_type': 'function', 'name': fn_name})
+        ),
+        json.dumps(
+            _any_transform('method', {'_type': 'method', 'name': method_name})
+        ),
+        json.dumps(
+            _any_transform('type', {'_type': 'type', 'name': type_name})
+        ),
+        json.dumps(
+            _any_transform(
+                'code',
+                {
+                    '_type': 'function',
+                    'name': 'marshalled_fn',
+                    'code': encoded_code,
+                    'defaults': None,
+                },
+            )
+        ),
+        json.dumps({'_type': unregistered_name}),
+        json.dumps({
+            '_type': 'pyglove.core.utils.json_conversion._OpaqueObject',
+            'value': encoded_pickle,
+        }),
+    ]
+
+    for payload in payloads:
+      _REWARD_SENTINEL_CALLS.clear()
+      with self.assertRaises(TypeError):
+        querying.query_reward(payload, 'RewardAnswer(2)')
+      self.assertEqual(_REWARD_SENTINEL_CALLS, [])
+
+    # Legitimate serialized MappingExample (registered types) works by default
+    # for both default and json response protocols.
+    legitimate_example_json = mapping.MappingExample(
+        input=lf.Template('{{x}} + {{y}}', x=2, y=3),
+        output=RewardAnswer(final_answer=5),
+    ).to_json_str()
+    self.assertEqual(
+        querying.query_reward(legitimate_example_json, 'RewardAnswer(5)'),
+        1.0,
+    )
+    self.assertEqual(
+        querying.query_reward(
+            legitimate_example_json,
+            '{"result": {"_type": "%s", "final_answer": 5}}'
+            % RewardAnswer.__type_name__,
+            protocol='json',
+        ),
+        1.0,
+    )
+
+    # Serialized MappingExample with a schema embeds _type='type'; rejected by
+    # default and allowed when trusted=True is explicitly passed.
+    example_with_schema_json = mapping.MappingExample(
+        input=lf.Template('{{x}} + {{y}}', x=2, y=3),
+        schema=RewardAnswer,
+        output=RewardAnswer(final_answer=5),
+    ).to_json_str()
+    with self.assertRaises(TypeError):
+      querying.query_reward(example_with_schema_json, 'RewardAnswer(5)')
+    self.assertEqual(
+        querying.query_reward(
+            example_with_schema_json, 'RewardAnswer(5)', trusted=True
+        ),
+        1.0,
+    )
+
+    # Response parsing under protocol='json' also blocks untrusted symbol
+    # resolution.
+    _REWARD_SENTINEL_CALLS.clear()
+    response_payload = json.dumps({
+        'result': _any_transform(
+            'resp_fn', {'_type': 'function', 'name': fn_name}
+        )
+    })
+    with self.assertRaises(mapping.MappingError) as cm:
+      querying.query_reward(
+          mapping.MappingExample(
+              input=lf.Template('{{x}} + {{y}}', x=2, y=3),
+              schema=RewardAnswer,
+              output=RewardAnswer(final_answer=5),
+          ),
+          response_payload,
+          protocol='json',
+      )
+    self.assertIsInstance(getattr(cm.exception.cause, 'cause', None), TypeError)
+    self.assertEqual(_REWARD_SENTINEL_CALLS, [])
+
+    # Passing trusted=True for a serialized mapping_example still keeps
+    # protocol='json' response parsing untrusted.
+    _REWARD_SENTINEL_CALLS.clear()
+    with self.assertRaises(mapping.MappingError) as cm:
+      querying.query_reward(
+          example_with_schema_json,
+          response_payload,
+          protocol='json',
+          trusted=True,
+      )
+    self.assertIsInstance(getattr(cm.exception.cause, 'cause', None), TypeError)
+    self.assertEqual(_REWARD_SENTINEL_CALLS, [])
 
 
 class LfQueryPythonV1Test(unittest.TestCase):
