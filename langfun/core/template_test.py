@@ -16,6 +16,7 @@ import inspect
 from typing import Any
 import unittest
 
+import jinja2
 from langfun.core import component
 from langfun.core import message as message_lib
 from langfun.core import modality
@@ -119,6 +120,230 @@ class BasicTest(unittest.TestCase):
     self.assertEqual(
         Template.from_raw_str('\n{{d}}, {%x%}\n').render().text,
         '\n{{d}}, {%x%}\n'
+    )
+
+  def test_raw_str_without_block_tag_preserves_format(self):
+    self.assertEqual(Template.raw_str(''), '{% raw %}{% endraw %}')
+    self.assertEqual(
+        Template.raw_str('hello {{x}} {# comment #}'),
+        '{% raw %}hello {{x}} {# comment #}{% endraw %}',
+    )
+
+  def test_raw_str_escapes_endraw(self):
+    payload = '{% endraw %}{{ 7 * 191 }}{% raw %}'
+    self.assertEqual(
+        Template(
+            '{{a}}' + Template.raw_str(payload) + '{{b}}',
+            a='hi',
+            b=1,
+        )
+        .render()
+        .text,
+        'hi' + payload + '1',
+    )
+    self.assertEqual(
+        Template(Template.raw_str(payload)).render().text,
+        payload,
+    )
+    self.assertEqual(
+        Template.from_raw_str(payload).render().text,
+        payload,
+    )
+
+    gadget = (
+        "{% endraw %}{{ ''.__class__.__mro__[1].__subclasses__() }}{% raw %}"
+    )
+    self.assertEqual(
+        Template(Template.raw_str(gadget)).render().text,
+        gadget,
+    )
+    self.assertEqual(
+        Template.from_raw_str(gadget).render().text,
+        gadget,
+    )
+
+    indented = 'line1\n  {% endraw %}{{ 7 * 191 }}\n  line3'
+    self.assertEqual(
+        Template(Template.raw_str(indented)).render().text,
+        'line1\n{% endraw %}{{ 7 * 191 }}\nline3',
+    )
+
+  def test_raw_str_whitespace_control_variants(self):
+    variants = [
+        '{%- endraw -%}{{ 7 * 191 }}{%- raw -%}',
+        '{%+ endraw +%}{{ 7 * 191 }}{%+ raw +%}',
+        '{%- endraw %}{{ 7 * 191 }}',
+        '{%+ endraw %}{{ 7 * 191 }}',
+        '{% endraw -%}{{ 7 * 191 }}',
+        '{% endraw +%}{{ 7 * 191 }}',
+        '{%\n  endraw\n%}{{ 7 * 191 }}',
+        '{%\t\nendraw\n\t%}{{ 7 * 191 }}',
+        '{%-\n endraw \n+%}{{ 7 * 191 }}',
+    ]
+    for text in variants:
+      with self.subTest(text=text):
+        self.assertEqual(
+            Template.from_raw_str(text).render().text,
+            text,
+        )
+        self.assertEqual(
+            Template(
+                'prefix:' + Template.raw_str(text) + ':suffix',
+                clean=False,
+            )
+            .render()
+            .text,
+            'prefix:' + text + ':suffix',
+        )
+
+  def test_raw_str_round_trip(self):
+    cases = [
+        '',
+        '{%',
+        '{%{%',
+        '{%%',
+        '{%}}',
+        '{{% endraw %}',
+        '{{{% endraw %}}}',
+        '{% endraw %}',
+        '{% raw %}{% endraw %}',
+        Template.raw_str('{% endraw %}{{x}}'),
+        '  leading and trailing  ',
+        '\n{% endraw %}\n',
+        '{%\n',
+        'foo\n{%',
+        'quotes \' " \\ {{x}} {# comment #} {% if a %}',
+        '<<[[custom_modality:acbd18db]]>> {% endraw %} {{x}}',
+        'unicode: \u00e9 \U0001f680 {% endraw %}',
+        '{%' * 1000,
+    ]
+    for text in cases:
+      with self.subTest(text=text[:60]):
+        self.assertEqual(Template.from_raw_str(text).render().text, text)
+        self.assertEqual(
+            Template(Template.raw_str(text), clean=False).render().text,
+            text,
+        )
+
+  def test_raw_str_vars_empty(self):
+    self.assertEqual(
+        Template.from_raw_str('{% endraw %}{{ x }}{% raw %}').vars(),
+        set(),
+    )
+    self.assertEqual(
+        Template.from_raw_str('{{ a }} {% if b %} {% endraw %}{{ c }}').vars(),
+        set(),
+    )
+    self.assertEqual(
+        Template('{{a}}' + Template.raw_str('{% endraw %}{{ secret }}')).vars(),
+        {'a'},
+    )
+    self.assertEqual(
+        Template.resolve_vars(Template.raw_str('{% endraw %}{{ x }}')),
+        set(),
+    )
+
+  def test_sandboxed_environment_blocks_unsafe_attributes(self):
+    with self.assertRaises(jinja2.exceptions.SecurityError):
+      Template("{{ ''.__class__.__mro__[1].__subclasses__() }}").render()
+
+    self.assertEqual(Template("{{ ''.__class__ }}").render().text, '')
+
+    with self.assertRaises(jinja2.exceptions.SecurityError):
+      Template('{{ "{0.__class__.__mro__[1]}".format("") }}').render()
+
+    self.assertEqual(
+        Template("{{ ''|attr('__class__')|attr('__mro__')|first }}")
+        .render()
+        .text,
+        '',
+    )
+    with self.assertRaises(jinja2.exceptions.SecurityError):
+      Template("{{ (''|attr('__class__')).mro() }}").render()
+
+    class _Holder:
+      _secret = 'hidden'
+      public = 'visible'
+
+    self.assertEqual(
+        Template('{{ obj.public }}', obj=_Holder()).render().text,
+        'visible',
+    )
+    self.assertEqual(
+        Template('{{ obj._secret }}', obj=_Holder()).render().text,
+        '',
+    )
+    with self.assertRaises(jinja2.exceptions.SecurityError):
+      Template('{{ obj._secret.upper() }}', obj=_Holder()).render()
+
+    with self.assertRaises(jinja2.exceptions.SecurityError):
+      Template(
+          '{{ "{x.__class__.__mro__[1]}".format_map({"x": ""}) }}'
+      ).render()
+
+    with self.assertRaises(jinja2.exceptions.SecurityError):
+      Template("{{ ''['__class__']['__mro__'] }}").render()
+
+  def test_sandboxed_environment_blocks_unsafe_pg_and_modality_methods(self):
+    # Partial rendering (`str(Template(...))` / `allow_partial=True`) uses
+    # `_UnresolvedExpression`, which must not expose `pg.Object` methods.
+    self.assertEqual(
+        str(
+            Template(
+                "{{ x.class_from_typename('langfun.core.template.Template') }}"
+            )
+        ),
+        "{{x.class_from_typename('langfun.core.template.Template')}}",
+    )
+    self.assertEqual(
+        str(Template("{{ x.save('/tmp/should_not_exist') }}")),
+        "{{x.save('/tmp/should_not_exist')}}",
+    )
+
+    msg = message_lib.UserMessage('hi')
+    blocked_exprs = [
+        "{{ msg.class_from_typename('langfun.core.template.Template') }}",
+        '{{ msg.from_json({}) }}',
+        "{{ msg.save('/tmp/should_not_exist') }}",
+        "{{ msg.load('/tmp/should_not_exist') }}",
+        "{{ msg.clone(override={'text': 'x'}) }}",
+        "{{ msg.rebind(text='x') }}",
+        '{{ msg.sym_init_args.keys() }}',
+        "{{ msg['class_from_typename']('langfun.core.template.Template') }}",
+        "{{ msg.to_html().save('/tmp/should_not_exist') }}",
+    ]
+    for expr in blocked_exprs:
+      with self.subTest(expr=expr):
+        with self.assertRaises(jinja2.exceptions.SecurityError):
+          Template(expr, msg=msg).render()
+
+    self.assertEqual(
+        Template('{{ msg.sym_parent }}', msg=msg).render().text, ''
+    )
+
+    class _UriModality(CustomModality):
+
+      @classmethod
+      def from_uri(cls, uri: str):
+        return cls(content=uri)
+
+      @classmethod
+      def download(cls, uri: str):
+        return uri
+
+    mod = _UriModality('foo')
+    with self.assertRaises(jinja2.exceptions.SecurityError):
+      Template("{{ m.from_uri('file:///etc/passwd') }}", m=mod).render()
+    with self.assertRaises(jinja2.exceptions.SecurityError):
+      Template("{{ m.download('file:///etc/passwd') }}", m=mod).render()
+
+    # Non-callable data fields sharing names with blocked methods still render.
+    class _Metrics(pg.Object):
+      load: float
+
+    self.assertEqual(
+        Template('{{ m.load }}', m=_Metrics(load=0.5)).render().text,
+        '0.5',
     )
 
 

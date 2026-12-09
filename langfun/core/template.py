@@ -21,6 +21,7 @@ from typing import Annotated, Any, Callable, Iterator, Set, Tuple, Type, Union
 
 import jinja2
 from jinja2 import meta as jinja2_meta
+from jinja2 import sandbox as jinja2_sandbox
 from langfun.core import component
 from langfun.core import message as message_lib
 from langfun.core import modality
@@ -214,8 +215,7 @@ class Template(
   @classmethod
   def resolve_vars(cls, template_str: str) -> Set[str]:
     try:
-      env = jinja2.Environment()
-      ast = env.parse(template_str)
+      ast = _JINJA2_ENV.parse(template_str)
       return jinja2_meta.find_undeclared_variables(ast)
     except jinja2.TemplateSyntaxError as e:
       raise ValueError(f'Bad template string:\n\n{template_str}') from e
@@ -265,7 +265,7 @@ class Template(
 
   @functools.cached_property
   def _template(self) -> jinja2.Template:
-    return jinja2.Template(self.preprocessed_template_str)
+    return _JINJA2_ENV.from_string(self.preprocessed_template_str)
 
   @functools.cached_property
   def preprocessed_template_str(self) -> str:
@@ -340,7 +340,15 @@ class Template(
   @classmethod
   def raw_str(cls, text: str) -> str:
     """Returns a template string that preserves the text as original."""
-    return '{% raw %}' + text + '{% endraw %}'
+    if '{%' not in text:
+      return '{% raw %}' + text + '{% endraw %}'
+    # Keep `{%` outside raw blocks so embedded `{% endraw %}` (or any
+    # whitespace-control variant) cannot terminate a raw block early.
+    parts = [
+        f'{{% raw %}}{part}{{% endraw %}}' if part else ''
+        for part in text.split('{%')
+    ]
+    return '{{ "{%" }}'.join(parts)
 
   @classmethod
   def from_raw_str(cls, text: str) -> 'Template':
@@ -784,10 +792,11 @@ class TemplateRenderEvent(subscription.Event[Template]):
   render_stack: list[Template]
 
 
-class _UnresolvedExpression(pg.Object):
+class _UnresolvedExpression:
   """Unresolved expression in a Jinja2 template for partial rendering."""
 
-  expression: str
+  def __init__(self, expression: str):
+    self.expression = expression
 
   def __repr__(self) -> str:
     return self.expression
@@ -887,3 +896,71 @@ class _UnresolvedExpression(pg.Object):
   def items(self) -> Iterator[tuple[Any, Any]]:
     for i in range(3):
       yield getattr(self, f'key{i}'), getattr(self, f'value{i}')
+
+
+# PyGlove deserialization, type-registry, file-I/O, and mutation attributes
+# blocked on `pg.JSONConvertible` / `pg.Symbolic` instances and classes.
+_UNSAFE_PG_ATTRIBUTES = frozenset({
+    'add_module_alias',
+    'apply_schema',
+    'class_from_typename',
+    'clone',
+    'from_json',
+    'inspect',
+    'load',
+    'load_types_for_deserialization',
+    'override',
+    'partial',
+    'rebind',
+    'register',
+    'register_for_deserialization',
+    'registered_types',
+    'save',
+    'seal',
+    'set_accessor_writable',
+    'update_schema',
+})
+
+# File and network loading methods blocked on `lf.Modality` subclasses.
+_UNSAFE_MODALITY_ATTRIBUTES = frozenset({
+    'class_from_mime_type',
+    'download',
+    'from_bytes',
+    'from_uri',
+})
+
+
+class _SandboxedEnvironment(jinja2_sandbox.SandboxedEnvironment):
+  """Sandboxed Jinja2 environment for Langfun templates."""
+
+  def is_safe_attribute(self, obj: Any, attr: str, value: Any) -> bool:
+    if not super().is_safe_attribute(obj, attr, value):
+      return False
+    is_pg = isinstance(obj, pg.JSONConvertible) or (
+        isinstance(obj, type) and issubclass(obj, pg.JSONConvertible)
+    )
+    if is_pg:
+      if attr.startswith('sym_'):
+        return False
+      if attr in _UNSAFE_PG_ATTRIBUTES and callable(value):
+        return False
+    is_modality = isinstance(obj, modality.Modality) or (
+        isinstance(obj, type) and issubclass(obj, modality.Modality)
+    )
+    if is_modality and attr in _UNSAFE_MODALITY_ATTRIBUTES and callable(value):
+      return False
+    is_content = isinstance(obj, pg.views.base.Content) or (
+        isinstance(obj, type) and issubclass(obj, pg.views.base.Content)
+    )
+    if is_content and attr == 'save' and callable(value):
+      return False
+    return True
+
+  def is_safe_callable(self, obj: Any) -> bool:
+    if isinstance(obj, _UnresolvedExpression):
+      return True
+    return super().is_safe_callable(obj)
+
+
+# Sandboxed Jinja2 environment used to parse and render templates.
+_JINJA2_ENV = _SandboxedEnvironment()
