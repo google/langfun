@@ -604,6 +604,32 @@ class PooledSandboxServiceTests(unittest.TestCase):
     ):
       service.acquire(image_id='other_image')
 
+  def test_create_sandbox_service_error_triggers_outage(self):
+    class UnreachableSandboxService(TestingSandboxService):
+
+      def _create_sandbox(self, *args, **kwargs):
+        time.sleep(0.05)
+        raise interface.SandboxServiceError(
+            'backend unreachable', sandbox_service=self
+        )
+
+    for pool_size in (0, (0, 2)):
+      with self.subTest(pool_size=pool_size):
+        env = Environment(
+            sandboxes={
+                'ss': UnreachableSandboxService(
+                    image_ids=['test_image'],
+                    pool_size=pool_size,
+                    outage_grace_period=0.02,
+                    outage_retry_interval=0.01,
+                )
+            }
+        )
+        with env:
+          with self.assertRaises(interface.SandboxServiceOutageError):
+            env.ss.acquire()
+          self.assertFalse(env.ss.is_online)
+
 
 if __name__ == '__main__':
   unittest.main()

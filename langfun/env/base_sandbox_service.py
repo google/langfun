@@ -302,7 +302,7 @@ class BaseSandboxService(interface.SandboxService):
       reusable: bool = False,
   ) -> interface.Sandbox:
     """Brings up a new sandbox."""
-    env_error = None
+    attempt_start_time = time.time()
     try:
       sandbox = self._create_sandbox(
           image_id=image_id,
@@ -314,15 +314,18 @@ class BaseSandboxService(interface.SandboxService):
       sandbox.start()
       if set_acquired:
         sandbox.set_acquired()
+      self._offline_start_time = None
       return sandbox
-    except (interface.EnvironmentError, interface.SandboxStateError) as e:
-      env_error = e
+    except interface.SandboxServiceOutageError:
+      raise
+    except (
+        interface.EnvironmentError,
+        interface.SandboxServiceError,
+        interface.SandboxStateError,
+    ) as e:
+      if self._offline_start_time is None:
+        self._offline_start_time = attempt_start_time
       raise e
-    finally:
-      if env_error is None:
-        self._offline_start_time = None
-      elif self._offline_start_time is None:
-        self._offline_start_time = time.time()
 
   def _bring_up_sandbox_with_retry(
       self,
@@ -357,7 +360,13 @@ class BaseSandboxService(interface.SandboxService):
             set_acquired=set_acquired,
             reusable=reusable,
         )
-      except (interface.EnvironmentError, interface.SandboxStateError) as e:
+      except interface.SandboxServiceOutageError:
+        raise
+      except (
+          interface.EnvironmentError,
+          interface.SandboxServiceError,
+          interface.SandboxStateError,
+      ) as e:
         self._report_outage_or_wait(e, shutdown_env_upon_outage)  # pyrefly: ignore[bad-argument-type]
 
   def _report_outage_or_wait(
@@ -658,8 +667,12 @@ class PooledSandboxService(BaseSandboxService):
             # Append is atomic and does not require locking.
             sandbox_pool.append(sandbox)
             return sandbox
+          except interface.SandboxServiceOutageError:
+            raise
           except (
-              interface.EnvironmentError, interface.SandboxStateError
+              interface.EnvironmentError,
+              interface.SandboxServiceError,
+              interface.SandboxStateError,
           ) as ex:
             self._report_outage_or_wait(ex)  # pyrefly: ignore[bad-argument-type]
 
