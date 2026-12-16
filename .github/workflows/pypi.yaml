@@ -1,5 +1,4 @@
-# This workflow will upload a Python Package using Twine when a release is created.
-# For more information see: https://help.github.com/en/actions/language-and-framework-guides/using-python-with-github-actions#publishing-to-package-registries
+# This workflow builds and publishes langfun via Google's OSS Exit Gate when a release is created.
 
 name: pypi
 
@@ -7,24 +6,117 @@ on:
   release:
     types: [created]
 
+permissions: {}
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      with:
+        persist-credentials: false
     - name: Set up Python
-      uses: actions/setup-python@v1
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: '3.x'
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install setuptools wheel twine
+        pip install setuptools wheel twine packaging
         pip install -r requirements.txt
-    - name: Build and publish
-      env:
-        TWINE_USERNAME: __token__
-        TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
+    - name: Build package
       run: |
         python setup.py sdist bdist_wheel
-        twine upload dist/*
+    - name: Authenticate to OSS Exit Gate
+      if: github.repository == 'google/langfun'
+      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      with:
+        workload_identity_provider: 'projects/305452601764/locations/global/workloadIdentityPools/builders/providers/github'
+    - name: Set up Cloud SDK
+      if: github.repository == 'google/langfun'
+      uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+    - name: Stage and trigger OSS Exit Gate release
+      if: github.repository == 'google/langfun'
+      shell: bash
+      env:
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+
+        files=(dist/*.whl dist/*.tar.gz)
+        if [[ "${#files[@]}" -eq 0 ]]; then
+          echo "Error: no .whl or .tar.gz files found in dist/." >&2
+          exit 1
+        fi
+
+        pkg_version="$(python - <<'PY'
+        import glob, os
+        from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
+
+        paths = sorted(glob.glob("dist/*.whl") + glob.glob("dist/*.tar.gz"))
+        versions = set()
+        for fp in paths:
+          bn = os.path.basename(fp)
+          if bn.endswith(".whl"):
+            name, ver, _, _ = parse_wheel_filename(bn)
+          else:
+            name, ver = parse_sdist_filename(bn)
+          cname = canonicalize_name(name)
+          assert cname == "langfun", f"Unexpected package: {cname}"
+          versions.add(str(ver))
+        assert len(versions) == 1, f"Expected 1 version, found: {sorted(versions)}"
+        print(next(iter(versions)))
+        PY
+        )"
+
+        # Remove any stale staged artifact for this exact version before uploading.
+        existing_pkgs="$(gcloud artifacts packages list \
+          --project=oss-exit-gate-prod \
+          --location=us \
+          --repository=langfun--pypi \
+          --format=json)"
+        has_pkg="$(printf '%s' "${existing_pkgs}" | jq -r \
+          '.[] | select(.name == "langfun" or (.name | endswith("/packages/langfun"))) | .name')"
+        if [[ -n "${has_pkg}" ]]; then
+          has_ver="$(gcloud artifacts versions list \
+            --project=oss-exit-gate-prod \
+            --location=us \
+            --repository=langfun--pypi \
+            --package=langfun \
+            --format=json | jq -r --arg ver "${pkg_version}" \
+              '.[] | select(.name == $ver or (.name | endswith("/versions/" + $ver))) | .name')"
+          if [[ -n "${has_ver}" ]]; then
+            gcloud artifacts versions delete "${pkg_version}" \
+              --project=oss-exit-gate-prod \
+              --location=us \
+              --repository=langfun--pypi \
+              --package=langfun \
+              --quiet
+          fi
+        fi
+
+        access_token="$(gcloud auth print-access-token)"
+        if [[ -z "${access_token}" ]]; then
+          echo "Error: failed to obtain OAuth access token from gcloud." >&2
+          exit 1
+        fi
+        TWINE_USERNAME="oauth2accesstoken" \
+        TWINE_PASSWORD="${access_token}" \
+        TWINE_NON_INTERACTIVE=1 \
+          python -m twine upload \
+            --repository-url https://us-python.pkg.dev/oss-exit-gate-prod/langfun--pypi \
+            "${files[@]}"
+
+        umask 077
+        manifest_file="$(mktemp)"
+        trap 'rm -f "${manifest_file}"' EXIT
+        jq -n --arg ver "${pkg_version}" \
+          '{publish_all: false, publishing_groups: [{packages: [{name: "langfun", version: $ver}]}]}' \
+          > "${manifest_file}"
+        gcloud storage cp --if-generation-match=0 "${manifest_file}" \
+          "gs://oss-exit-gate-prod-projects-bucket/langfun/pypi/manifests/manifest-${RUN_ID}-${RUN_ATTEMPT}.json"
