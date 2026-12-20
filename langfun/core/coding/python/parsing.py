@@ -58,8 +58,7 @@ def clean(code_text: str) -> str:
     if (in_code
         and not in_comment
         and c in ('\'', '"')
-        and i > 0
-        and code_text[i - 1] != '\\'):
+        and not _is_escaped(code_text, i)):
       # Handle ''' and """.
       if code_text[i: i + 3] == c * 3:
         c = c * 3
@@ -76,7 +75,7 @@ def clean(code_text: str) -> str:
         # Peek forward to see if it could be a valid string.
         nt, nnt_start = _next_token(code_text, i + 1)
         if (len(c) == 3
-            or nt in (',', '[', ']', '}', ')', '+', '*', '%', '\n', ':')):
+            or nt in ('', ',', '[', ']', '}', ')', '+', '*', '%', '\n', ':')):
           end_quote = True
         elif nt == ' ':
           # Detect if . could be a method invocation.
@@ -84,7 +83,7 @@ def clean(code_text: str) -> str:
           # given the chance is low, we do not complicate the reasoning logic
           # for now.
           nnt, _ = _next_token(code_text, nnt_start, skip_whitespace=True)
-          end_quote = nnt in ('+', '*', '%', '#', '[', 'in', 'not', ':')
+          end_quote = nnt in ('', '+', '*', '%', '#', '[', 'in', 'not', ':')
         elif nt == '.':
           # Detect if . could be method invocation on string.
           nnt, nnnt_start = _next_token(code_text, nnt_start)
@@ -129,6 +128,16 @@ def clean(code_text: str) -> str:
   return inspect.cleandoc(code).strip()
 
 
+def _is_escaped(text: str, index: int) -> bool:
+  """Returns True if text[index] is preceded by an odd number of backslashes."""
+  num_backslashes = 0
+  j = index - 1
+  while j >= 0 and text[j] == '\\':
+    num_backslashes += 1
+    j -= 1
+  return num_backslashes % 2 == 1
+
+
 def _next_token(
     text: str,
     start: int = 0,
@@ -139,9 +148,11 @@ def _next_token(
   if skip_whitespace:
     while token_start < len(text) and text[token_start] in ' \t':
       token_start += 1
+  if token_start >= len(text):
+    return '', token_start
   token_end = token_start + 1
-  if text[token_start].isalpha():
+  if text[token_start].isalpha() or text[token_start] == '_':
     while (token_end < len(text)
-           and text[token_end].isalpha() or text[token_end] in '_'):
+           and (text[token_end].isalnum() or text[token_end] == '_')):
       token_end += 1
   return text[token_start:token_end], token_end

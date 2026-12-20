@@ -270,6 +270,41 @@ class CleanTest(unittest.TestCase):
         """
     )
 
+  def test_clean_unclosed_code_block_eof(self):
+    # Closing quote at EOF previously raised IndexError in _next_token.
+    self.assert_clean("```python\nx = 'hello'", "x = 'hello'", clean=False)
+    # Trailing spaces after closing quote at EOF.
+    self.assert_clean("```python\nx = 'hello'   ", "x = 'hello'", clean=False)
+    # Identifier reaching EOF previously raised IndexError due to operator
+    # precedence in _next_token's while condition.
+    self.assert_clean(
+        "```python\nx = 'hello' in",
+        "x = 'hello' in",
+        clean=False,
+    )
+
+  def test_clean_escaped_backslash_before_closing_quote(self):
+    self.assert_clean(
+        """
+        ```python
+        x = 'C:\\\\'
+        y = 'ok'
+        ```
+        """,
+        """
+        x = 'C:\\\\'
+        y = 'ok'
+        """,
+    )
+
+  def test_next_token_edge_cases(self):
+    self.assertEqual(parsing._next_token('abc', 3), ('', 3))
+    self.assertEqual(
+        parsing._next_token('abc   ', 3, skip_whitespace=True), ('', 6)
+    )
+    self.assertEqual(parsing._next_token('foo_bar2', 0), ('foo_bar2', 8))
+    self.assertEqual(parsing._next_token('_priv', 0), ('_priv', 5))
+
 
 if __name__ == '__main__':
   unittest.main()
