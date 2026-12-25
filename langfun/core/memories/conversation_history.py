@@ -22,7 +22,8 @@ class ConversationHistory(lf.Memory):
 
   max_turns: Annotated[
       int | None,
-      'Max number of conversation turns to keep. If None, there is no limit.',
+      'Max number of conversation turns to keep. None means no limit; '
+      '0 means keep no turns.',
   ] = None
 
   def _on_bound(self):
@@ -51,6 +52,8 @@ class ConversationHistory(lf.Memory):
       value: tuple[str | lf.Message, str | lf.Message],
       **kwargs
   ) -> None:
+    if self.max_turns == 0:
+      return
     if self.max_turns and self.max_turns == len(self._turns):
       self._turns.pop(0)
     self._turns.append(

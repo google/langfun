@@ -48,6 +48,18 @@ class ConversationHistoryTest(unittest.TestCase):
         )
     )
 
+  def test_history_with_zero_round_limit(self):
+    m = ConversationHistory(max_turns=0)
+    for turn in (
+        ('hi', 'hello'),
+        (lf.UserMessage('question'), lf.AIMessage('answer')),
+        ('bye', 'goodbye'),
+    ):
+      m.remember(turn)
+      self.assertEqual(m.turns, [])
+      self.assertEqual(m.messages, [])
+      self.assertEqual(m.recollect().render().text, '')
+
   def test_history_with_round_limit(self):
     m = ConversationHistory(max_turns=1)
     m.remember(('hi', 'hello'))
