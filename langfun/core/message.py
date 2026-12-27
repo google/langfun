@@ -390,7 +390,21 @@ class Message(
 
   def _on_change(self, field_updates: dict[pg.KeyPath, pg.FieldUpdate]) -> None:
     super()._on_change(field_updates)
-    self._updates.update(field_updates)
+    for path, update in field_updates.items():
+      if (
+          isinstance(update.target, pg.List)
+          and update.new_value is pg.MISSING_VALUE
+      ):
+        # A deletion shifts later indices. Keep the list as one update so
+        # successive deletions cannot overwrite or reorder each other.
+        items = update.target
+        previous = list(items)
+        previous.insert(path.key, update.old_value)
+        path = path.parent
+        update = pg.FieldUpdate(
+            update.path.parent, items.sym_parent, items.sym_field, previous, items
+        )
+      self._updates[path] = update
 
   @property
   def modified(self) -> bool:
@@ -430,7 +444,17 @@ class Message(
 
   def apply_updates(self, updates: dict[pg.KeyPath, pg.FieldUpdate]) -> None:
     """Updates this message with delta."""
-    delta = {k: v.new_value for k, v in updates.items()}
+    # A replacement already includes any edits below that path, including
+    # edits accumulated in nested update scopes.
+    delta = {}
+    for path, update in updates.items():
+      parent = pg.KeyPath.from_value(path).parent
+      while parent:
+        if parent in updates:
+          break
+        parent = parent.parent
+      else:
+        delta[path] = update.new_value
 
     # Rebind will trigger _on_change, which inserts the updates
     # to current message' updates.

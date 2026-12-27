@@ -249,6 +249,28 @@ class MessageTest(unittest.TestCase):
     m2.apply_updates(m.updates)
     self.assertEqual(m, m2)
 
+  def test_apply_sequential_list_deletions(self):
+    for second_index in (0, 1):
+      with self.subTest(second_index=second_index):
+        source = message.UserMessage('hi', metadata={'queue': ['a', 'b', 'c']})
+        target = source.clone()
+        source.set('queue[0]', pg.MISSING_VALUE)
+        with source.update_scope():
+          source.set(f'queue[{second_index}]', pg.MISSING_VALUE)
+        source.set('status', 'done')
+        target.apply_updates(source.updates)
+        self.assertEqual(target.get('queue'), source.get('queue'))
+        self.assertEqual(target.get('status'), 'done')
+
+  def test_apply_edits_around_list_deletion(self):
+    source = message.UserMessage('hi', metadata={'queue': ['a', 'b', 'c']})
+    target = source.clone()
+    source.set('queue[2]', 'last')
+    source.set('queue[0]', pg.MISSING_VALUE)
+    source.set('queue[0]', 'first')
+    target.apply_updates(source.updates)
+    self.assertEqual(target.get('queue'), ['first', 'last'])
+
   def test_user_message(self):
     m = message.UserMessage('hi')
     self.assertEqual(m.text, 'hi')
