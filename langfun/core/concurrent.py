@@ -687,7 +687,7 @@ class Progress:
       return None
     return ', '.join([
         '%s (%.2fs, %d/%d)' % (
-            k.lstrip('job.'), v.avg_duration, v.num_ended, v.num_started
+            k.removeprefix('job.'), v.avg_duration, v.num_ended, v.num_started
         ) for k, v in self.timeit_summary.breakdown.items() if k != 'job'
     ])
 
