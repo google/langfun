@@ -55,8 +55,11 @@ except ImportError:
 _NON_GLOBAL_PRICE_MULTIPLIER = 1.1
 _MODELS_WITH_NON_GLOBAL_PRICE_PREMIUM = frozenset([
     'gemini-4-neon',
+    'gemini-4-neon-cyber-permissive',
     'gemini-4-carbon',
+    'gemini-4-carbon-cyber-permissive',
     'gemini-4-argon',
+    'gemini-4-argon-cyber-permissive',
     'gemini-3.8-flash',
     'gemini-3.7-flash',
     'gemini-3.5-flash',
@@ -356,6 +359,21 @@ class VertexAIGemini4Neon(VertexAIGemini):  # pylint: disable=invalid-name
   timeout = 1200.0
 
 
+class VertexAIGemini4NeonCyberPermissive(VertexAIGemini):  # pylint: disable=invalid-name
+  """Gemini 4 Neon (Cyber Permissive) GA model launched on 11/23/2026."""
+
+  model = 'gemini-4-neon-cyber-permissive'
+  # Pinned: `VertexAIGemini` defaults to `us-central1` (`DENY_ALL`); this model
+  # is deployed on `global`, `us`, and `eu`, and non-global endpoints bill 10%
+  # more.
+  location = 'global'
+  # A response stops at 65,536 tokens per segment, and the `continuationToken`
+  # that resumes it is documented for v1beta1 only.
+  api_version = 'v1beta1'
+  sampling_options = lf.LMSamplingOptions(max_tokens=65_536)
+  timeout = 1200.0
+
+
 class VertexAIGemini4Carbon(VertexAIGemini):  # pylint: disable=invalid-name
   """Gemini 4 Carbon GA model launched on 11/10/2026."""
 
@@ -377,6 +395,21 @@ class VertexAIGemini4Carbon(VertexAIGemini):  # pylint: disable=invalid-name
   timeout = 1200.0
 
 
+class VertexAIGemini4CarbonCyberPermissive(VertexAIGemini):  # pylint: disable=invalid-name
+  """Gemini 4 Carbon (Cyber Permissive) GA model launched on 11/10/2026."""
+
+  model = 'gemini-4-carbon-cyber-permissive'
+  # Pinned: `VertexAIGemini` defaults to `us-central1` (`DENY_ALL`); this model
+  # is deployed on `global` and `us` only (`eu` is not deployed), and `us`
+  # bills 10% more than `global`.
+  location = 'global'
+  # A non-streaming response stops at 32K tokens, and the `continuationToken`
+  # that resumes it is documented for v1beta1 only.
+  api_version = 'v1beta1'
+  sampling_options = lf.LMSamplingOptions(max_tokens=65_536)
+  timeout = 1200.0
+
+
 class VertexAIGemini4Argon(VertexAIGemini):  # pylint: disable=invalid-name
   """Gemini 4 Argon GA model launched on 10/13/2026."""
 
@@ -393,6 +426,21 @@ class VertexAIGemini4Argon(VertexAIGemini):  # pylint: disable=invalid-name
   # spends it, up to `_MAX_PINNED_BUDGET_HOPS` times this ceiling.
   sampling_options = lf.LMSamplingOptions(max_tokens=65_536)
   # A 32K-token response takes minutes; the model docs advise 15+ minutes.
+  timeout = 900.0
+
+
+class VertexAIGemini4ArgonCyberPermissive(VertexAIGemini):  # pylint: disable=invalid-name
+  """Gemini 4 Argon (Cyber Permissive) GA model launched on 10/13/2026."""
+
+  model = 'gemini-4-argon-cyber-permissive'
+  # Pinned: `VertexAIGemini` defaults to `us-central1` (`DENY_ALL`); this model
+  # is deployed on `global`, `us`, and `eu`, and non-global endpoints bill 10%
+  # more.
+  location = 'global'
+  # A non-streaming response stops at 32K tokens, and the `continuationToken`
+  # that resumes it is documented for v1beta1 only.
+  api_version = 'v1beta1'
+  sampling_options = lf.LMSamplingOptions(max_tokens=65_536)
   timeout = 900.0
 
 
@@ -1014,6 +1062,15 @@ def _register_vertexai_models():
   lf.LanguageModel.register('gemini-4-neon', VertexAIGemini4Neon)
   lf.LanguageModel.register('gemini-4-carbon', VertexAIGemini4Carbon)
   lf.LanguageModel.register('gemini-4-argon', VertexAIGemini4Argon)
+  lf.LanguageModel.register(
+      'gemini-4-neon-cyber-permissive', VertexAIGemini4NeonCyberPermissive
+  )
+  lf.LanguageModel.register(
+      'gemini-4-carbon-cyber-permissive', VertexAIGemini4CarbonCyberPermissive
+  )
+  lf.LanguageModel.register(
+      'gemini-4-argon-cyber-permissive', VertexAIGemini4ArgonCyberPermissive
+  )
 
   for m in anthropic.SUPPORTED_MODELS:
     if m.provider == 'VertexAI':

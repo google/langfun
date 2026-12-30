@@ -108,6 +108,9 @@ from langfun.core.llms.vertexai import VertexAIGemini38Flash
 from langfun.core.llms.vertexai import VertexAIGemini4Neon
 from langfun.core.llms.vertexai import VertexAIGemini4Carbon
 from langfun.core.llms.vertexai import VertexAIGemini4Argon
+from langfun.core.llms.vertexai import VertexAIGemini4NeonCyberPermissive
+from langfun.core.llms.vertexai import VertexAIGemini4CarbonCyberPermissive
+from langfun.core.llms.vertexai import VertexAIGemini4ArgonCyberPermissive
 
 # Veo video generation models.
 from langfun.core.llms.veo import Veo

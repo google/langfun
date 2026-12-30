@@ -334,6 +334,32 @@ SUPPORTED_MODELS = [
         # rate_limits is left unset, so it defaults to None, which callers
         # already read as "unknown".
     ),
+    # Gemini 4 Neon (Cyber Permissive)
+    GeminiModelInfo(
+        model_id='gemini-4-neon-cyber-permissive',
+        in_service=True,
+        provider='VertexAI',
+        model_type='instruction-tuned',
+        description=(
+            'Gemini 4 Neon (Cyber Permissive): Cyber-permissive variant of'
+            ' Gemini 4 Neon for authorized defensive security and'
+            ' cryptographic research.'
+        ),
+        release_date=datetime.datetime(2026, 11, 23),
+        knowledge_cutoff=datetime.date(2026, 3, 31),
+        input_modalities=GeminiModelInfo.ALL_SUPPORTED_INPUT_TYPES,
+        context_length=lf.ModelInfo.ContextLength(
+            max_input_tokens=1_048_576,
+            max_output_tokens=65_536,
+        ),
+        # Global rates match Gemini 4 Neon; promotional discounts do not apply
+        # and there is no long-context tier.
+        pricing=GeminiModelInfo.Pricing(
+            cost_per_1m_cached_input_tokens=0.15,
+            cost_per_1m_input_tokens=3.0,
+            cost_per_1m_output_tokens=15.0,
+        ),
+    ),
     # Gemini 4 Carbon
     GeminiModelInfo(
         model_id='gemini-4-carbon',
@@ -376,6 +402,32 @@ SUPPORTED_MODELS = [
         # rate_limits is left unset, so it defaults to None, which callers
         # already read as "unknown".
     ),
+    # Gemini 4 Carbon (Cyber Permissive)
+    GeminiModelInfo(
+        model_id='gemini-4-carbon-cyber-permissive',
+        in_service=True,
+        provider='VertexAI',
+        model_type='instruction-tuned',
+        description=(
+            'Gemini 4 Carbon (Cyber Permissive): Cyber-permissive variant of'
+            ' Gemini 4 Carbon for authorized defensive security and'
+            ' cryptographic research.'
+        ),
+        release_date=datetime.datetime(2026, 11, 10),
+        knowledge_cutoff=datetime.date(2026, 3, 31),
+        input_modalities=GeminiModelInfo.ALL_SUPPORTED_INPUT_TYPES,
+        context_length=lf.ModelInfo.ContextLength(
+            max_input_tokens=1_048_576,
+            max_output_tokens=65_536,
+        ),
+        # Global standard rates match Gemini 4 Carbon; promotional discounts do
+        # not apply and there is no long-context tier.
+        pricing=GeminiModelInfo.Pricing(
+            cost_per_1m_cached_input_tokens=0.2,
+            cost_per_1m_input_tokens=4.0,
+            cost_per_1m_output_tokens=20.0,
+        ),
+    ),
     # Gemini 4 Argon
     GeminiModelInfo(
         model_id='gemini-4-argon',
@@ -411,6 +463,31 @@ SUPPORTED_MODELS = [
         ),
         # rate_limits and knowledge_cutoff are left unset, so they default to
         # None, which callers already read as "unknown".
+    ),
+    # Gemini 4 Argon (Cyber Permissive)
+    GeminiModelInfo(
+        model_id='gemini-4-argon-cyber-permissive',
+        in_service=True,
+        provider='VertexAI',
+        model_type='instruction-tuned',
+        description=(
+            'Gemini 4 Argon (Cyber Permissive): Cyber-permissive variant of'
+            ' Gemini 4 Argon for authorized defensive security and'
+            ' cryptographic research.'
+        ),
+        release_date=datetime.datetime(2026, 10, 13),
+        input_modalities=GeminiModelInfo.ALL_SUPPORTED_INPUT_TYPES,
+        context_length=lf.ModelInfo.ContextLength(
+            max_input_tokens=1_048_576,
+            max_output_tokens=65_536,
+        ),
+        # Global standard rates match Gemini 4 Argon; promotional discounts do
+        # not apply and there is no long-context tier.
+        pricing=GeminiModelInfo.Pricing(
+            cost_per_1m_cached_input_tokens=0.2,
+            cost_per_1m_input_tokens=4.0,
+            cost_per_1m_output_tokens=20.0,
+        ),
     ),
     # Gemini 3.1 Pro Preview
     GeminiModelInfo(

@@ -109,6 +109,16 @@ class GeminiTest(unittest.TestCase):
         datetime.date(2026, 3, 31),
     )
 
+  def test_gemini_4_cyber_permissive_knowledge_cutoff(self):
+    for model_id, expected in (
+        ('gemini-4-neon-cyber-permissive', datetime.date(2026, 3, 31)),
+        ('gemini-4-carbon-cyber-permissive', datetime.date(2026, 3, 31)),
+        ('gemini-4-argon-cyber-permissive', None),
+    ):
+      with self.subTest(model_id=model_id):
+        model = gemini.Gemini(model_id, api_endpoint='')
+        self.assertEqual(model.model_info.knowledge_cutoff, expected)
+
   def test_knowledge_cutoff_default(self):
     model = gemini.Gemini('gemini-1.5-pro', api_endpoint='')
     self.assertIsNone(model.model_info.knowledge_cutoff)
@@ -243,6 +253,28 @@ class GeminiTest(unittest.TestCase):
         self.assertEqual(rates.cost_per_1m_output_tokens, 15.0)
         self.assertFalse(rates.promotional)
         self.assertEqual(pricing.list_pricing_on(day), rates)
+
+  def test_gemini_4_cyber_permissive_pricing(self):
+    for model_id, expected_rates in (
+        ('gemini-4-neon-cyber-permissive', (3.0, 0.15, 15.0)),
+        ('gemini-4-carbon-cyber-permissive', (4.0, 0.2, 20.0)),
+        ('gemini-4-argon-cyber-permissive', (4.0, 0.2, 20.0)),
+    ):
+      pricing = gemini.Gemini(model_id, api_endpoint='').pricing
+      # Promotional discounts do not apply to cyber-permissive models.
+      for day in (datetime.date(2026, 11, 23), datetime.date(2026, 12, 1)):
+        with self.subTest(model_id=model_id, day=day):
+          rates = pricing.effective_on(day)
+          self.assertEqual(
+              (
+                  rates.cost_per_1m_input_tokens,
+                  rates.cost_per_1m_cached_input_tokens,
+                  rates.cost_per_1m_output_tokens,
+              ),
+              expected_rates,
+          )
+          self.assertFalse(rates.promotional)
+          self.assertEqual(pricing.list_pricing_on(day), rates)
 
   def test_gemini_4_carbon_pricing_schedule(self):
     pricing = gemini.Gemini('gemini-4-carbon', api_endpoint='').pricing
@@ -502,6 +534,21 @@ class GeminiTest(unittest.TestCase):
         lf.LMSamplingOptions(thinking_level='xhigh'),
     )
     self.assertEqual(config['thinkingConfig'], {'thinkingLevel': 'xhigh'})
+
+  def test_cyber_permissive_gemini_4_generation_config(self):
+    for model_id, level in (
+        ('gemini-4-neon-cyber-permissive', 'xhigh'),
+        ('gemini-4-carbon-cyber-permissive', 'high'),
+        ('gemini-4-argon-cyber-permissive', 'medium'),
+    ):
+      with self.subTest(model_id=model_id, level=level):
+        model = gemini.Gemini(model_id, api_endpoint='')
+        config = model._generation_config(
+            lf.UserMessage('hi'),
+            lf.LMSamplingOptions(thinking_level=level),
+        )
+        self.assertEqual(config['thinkingConfig'], {'thinkingLevel': level})
+        self.assertEqual(config.get('mediaResolution'), 'MEDIA_RESOLUTION_HIGH')
 
   def test_request_tool_config(self):
     model = gemini.Gemini('gemini-1.5-pro', api_endpoint='')

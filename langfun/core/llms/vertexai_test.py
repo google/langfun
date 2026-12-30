@@ -133,6 +133,94 @@ class VertexAITest(unittest.TestCase):
     )
 
   @mock.patch.object(vertexai.VertexAI, 'credentials', new=True)
+  def test_gemini_4_cyber_permissive_classes_and_uris(self):
+    os.environ['VERTEXAI_PROJECT'] = 'abc'
+    os.environ['VERTEXAI_LOCATION'] = 'us-central1'
+    self.addCleanup(os.environ.pop, 'VERTEXAI_PROJECT', None)
+    self.addCleanup(os.environ.pop, 'VERTEXAI_LOCATION', None)
+    cases = (
+        (
+            'gemini-4-neon-cyber-permissive',
+            vertexai.VertexAIGemini4NeonCyberPermissive,
+            'xhigh',
+            1200.0,
+            'eu',
+        ),
+        (
+            'gemini-4-carbon-cyber-permissive',
+            vertexai.VertexAIGemini4CarbonCyberPermissive,
+            'high',
+            1200.0,
+            'us',
+        ),
+        (
+            'gemini-4-argon-cyber-permissive',
+            vertexai.VertexAIGemini4ArgonCyberPermissive,
+            'high',
+            900.0,
+            'eu',
+        ),
+    )
+    for model_id, cls, level, expected_timeout, override_loc in cases:
+      with self.subTest(model_id=model_id):
+        # Direct instantiation overrides VERTEXAI_LOCATION to global.
+        direct = cls(location=pg.MISSING_VALUE)
+        self.assertEqual(direct.resource_id, f'vertexai://{model_id}')
+        self.assertEqual(direct.location, 'global')
+        self.assertIn('/v1beta1/', direct.api_endpoint)
+        self.assertIn('/locations/global/', direct.api_endpoint)
+        self.assertEqual(direct.model_info.provider, 'VertexAI')
+        self.assertEqual(direct.timeout, expected_timeout)
+        self.assertEqual(direct.sampling_options.max_tokens, 65_536)
+
+        # Bare string id resolves to the pinned subclass, not VertexAIGemini.
+        bare = lf.LanguageModel.get(model_id)
+        self.assertIsInstance(bare, cls)
+        self.assertEqual(bare.resource_id, f'vertexai://{model_id}')
+        self.assertIn('/locations/global/', bare.api_endpoint)
+
+        # Model URI inherits class pins and forwards thinking level.
+        uri_lm = lf.LanguageModel.get(
+            f'{model_id}?project=cyber-caller&max_attempts=80'
+            f'&thinking_level={level}'
+        )
+        self.assertIsInstance(uri_lm, cls)
+        self.assertEqual(uri_lm.project, 'cyber-caller')
+        self.assertEqual(uri_lm.max_attempts, 80)
+        self.assertEqual(uri_lm.timeout, expected_timeout)
+        self.assertEqual(uri_lm.sampling_options.thinking_level, level)
+        self.assertEqual(uri_lm.sampling_options.max_tokens, 65_536)
+        self.assertEqual(
+            uri_lm.api_endpoint,
+            'https://aiplatform.googleapis.com/v1beta1/projects/cyber-caller/'
+            f'locations/global/publishers/google/models/{model_id}:'
+            'generateContent',
+        )
+        config = uri_lm.request(lf.UserMessage('hi'), uri_lm.sampling_options)[
+            'generationConfig'
+        ]
+        self.assertEqual(config['thinkingConfig'], {'thinkingLevel': level})
+        self.assertEqual(config['maxOutputTokens'], 65_536)
+        self.assertEqual(config['mediaResolution'], 'MEDIA_RESOLUTION_HIGH')
+
+        # Explicit URI overrides apply to this instance only.
+        overridden = lf.LanguageModel.get(
+            f'{model_id}?project=cyber-caller&location={override_loc}'
+            '&thinking_level=low&max_tokens=131072&api_version=v1&timeout=60'
+        )
+        self.assertIsInstance(overridden, cls)
+        self.assertEqual(overridden.sampling_options.thinking_level, 'low')
+        self.assertEqual(overridden.sampling_options.max_tokens, 131_072)
+        self.assertEqual(overridden.timeout, 60)
+        self.assertEqual(
+            overridden.api_endpoint,
+            'https://aiplatform.googleapis.com/v1/projects/cyber-caller/'
+            f'locations/{override_loc}/publishers/google/models/{model_id}:'
+            'generateContent',
+        )
+        self.assertEqual(cls(project='cyber-caller').timeout, expected_timeout)
+
+  @mock.patch.object(vertexai.VertexAI, 'credentials', new=True)
   def test_gemini_4_carbon(self):
     os.environ['VERTEXAI_PROJECT'] = 'abc'
     os.environ['VERTEXAI_LOCATION'] = 'us-central1'
@@ -1258,6 +1346,52 @@ class VertexAIBillingTest(unittest.TestCase):
     self.assertAlmostEqual(hit_usage.estimated_cost, 0.02078685)
 
   @mock.patch.object(vertexai.VertexAI, 'credentials', new=True)
+  def test_gemini_4_cyber_permissive_bills_cache_hits_and_thinking(self):
+    response = {
+        'candidates': [{
+            'content': {'role': 'model', 'parts': [{'text': '42'}]},
+            'finishReason': 'STOP',
+        }],
+        'usageMetadata': {
+            'promptTokenCount': 1_000_000,
+            'candidatesTokenCount': 100_000,
+            'totalTokenCount': 1_200_000,
+            'cachedContentTokenCount': 400_000,
+            'thoughtsTokenCount': 100_000,
+        },
+    }
+    cases = (
+        (
+            vertexai.VertexAIGemini4NeonCyberPermissive,
+            0.6 * 3.0 + 0.4 * 0.15 + 0.2 * 15.0,
+        ),
+        (
+            vertexai.VertexAIGemini4CarbonCyberPermissive,
+            0.6 * 4.0 + 0.4 * 0.2 + 0.2 * 20.0,
+        ),
+        (
+            vertexai.VertexAIGemini4ArgonCyberPermissive,
+            0.6 * 4.0 + 0.4 * 0.2 + 0.2 * 20.0,
+        ),
+    )
+    for cls, expected_cost in cases:
+      with self.subTest(cls=cls.__name__):
+        lm = cls(project='test-project')
+        with mock.patch(
+            'requests.Session.post', side_effect=_serve_json(response)
+        ):
+          # Promotional dates still bill standard list rates.
+          with _today(2026, 11, 25):
+            usage = lm('hi').usage
+        self.assertEqual(usage.prompt_tokens, 1_000_000)
+        self.assertEqual(usage.cached_prompt_tokens, 400_000)
+        self.assertEqual(usage.completion_tokens, 100_000)
+        self.assertEqual(
+            usage.completion_tokens_details, {'thinking_tokens': 100_000}
+        )
+        self.assertAlmostEqual(usage.estimated_cost, expected_cost)
+
+  @mock.patch.object(vertexai.VertexAI, 'credentials', new=True)
   def test_gemini_4_carbon_bills_cache_hits_and_thinking(self):
     # Token counts of two live calls on 2026-11-10 with the same 17K-token
     # prompt: the first missed the implicit cache, the second hit it.
@@ -1463,6 +1597,52 @@ class VertexAIBillingTest(unittest.TestCase):
         ).cost_per_1m_input_tokens,
         2.0,
     )
+
+  def test_gemini_4_cyber_permissive_bills_premium_off_global(self):
+    cases = (
+        (
+            vertexai.VertexAIGemini4NeonCyberPermissive,
+            ('us', 'eu'),
+            (3.0, 0.15, 15.0),
+            (3.3, 0.165, 16.5),
+        ),
+        (
+            vertexai.VertexAIGemini4CarbonCyberPermissive,
+            ('us',),
+            (4.0, 0.2, 20.0),
+            (4.4, 0.22, 22.0),
+        ),
+        (
+            vertexai.VertexAIGemini4ArgonCyberPermissive,
+            ('us', 'eu'),
+            (4.0, 0.2, 20.0),
+            (4.4, 0.22, 22.0),
+        ),
+    )
+    for cls, locations, global_rates, non_global_rates in cases:
+      default_pricing = cls(project='test-project').pricing
+      self.assertEqual(
+          (
+              default_pricing.cost_per_1m_input_tokens,
+              default_pricing.cost_per_1m_cached_input_tokens,
+              default_pricing.cost_per_1m_output_tokens,
+          ),
+          global_rates,
+      )
+      for loc in locations:
+        with self.subTest(cls=cls.__name__, location=loc):
+          pricing = cls(project='test-project', location=loc).pricing
+          self.assertEqual(
+              (
+                  pricing.cost_per_1m_input_tokens,
+                  pricing.cost_per_1m_cached_input_tokens,
+                  pricing.cost_per_1m_output_tokens,
+              ),
+              non_global_rates,
+          )
+          self.assertEqual(
+              pricing.list_pricing_on(datetime.date(2026, 11, 25)), pricing
+          )
 
   def test_global_endpoints_and_older_models_bill_list_rates(self):
     self.assertEqual(
