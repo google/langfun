@@ -891,6 +891,18 @@ class ProgressTest(unittest.TestCase):
     self.assertIs(p.job, job2)
     self.assertIs(p.last_error, job2.error)
 
+  def test_timeit_summary_str_keeps_the_names_of_the_steps(self):
+    p = concurrent.Progress(total=1)
+
+    def fun():
+      with pg.timeit('build'):
+        pass
+
+    job = concurrent.Job(fun, ())
+    job()
+    p.update(job)
+    self.assertRegex(p.timeit_summary_str(), r'^build \(')
+
 
 class ProgressControlTest(unittest.TestCase):
 
